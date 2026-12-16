@@ -1,5 +1,7 @@
 # Upsert Inwentaryzacja
 
+**Praca z Subiektem nexo wymaga zainstalowanego [Upsert API](https://upsert.com.pl/).** Tryb demonstracyjny działa samodzielnie.
+
 <img src="wwwroot/upsert-iw.svg" width="72" alt="Logo Upsert IW">
 
 Aplikacja do liczenia towaru na kolektorach i przygotowania spisów inwentaryzacyjnych (**IS**) w Subiekcie nexo. Magazynier skanuje produkty w przeglądarce. Kierownik porównuje wynik ze stanem ewidencyjnym, zleca ewentualne poprawki i wysyła zatwierdzone spisy do Subiekta przez **Upsert API**.
