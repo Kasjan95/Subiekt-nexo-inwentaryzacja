@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Upsert Inwentaryzacja</title>
+  <link rel="icon" href="/upsert-iw.svg">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/collector.css">
+  <script type="module" src="/collector.js"></script>
+</head>
+<body class="collector">
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/">
+        <img src="/upsert-iw.svg" width="48" height="48" alt="">
+        <span><strong>Upsert</strong><small>Inwentaryzacja</small></span>
+      </a>
+      <span class="demo" id="demo" hidden>Tryb demonstracyjny</span>
+      <span class="sync" id="sync" data-level="pending" role="status"><i></i><span>Łączenie…</span></span>
+    </div>
+  </header>
+  <main>
+    <p class="notice" id="message" role="status" hidden></p>
+    <p class="notice" id="activity-wait" role="status">Sprawdzanie stanu inwentaryzacji…</p>
+    <div class="notice review-alert split" id="review-alert" hidden>
+      <span id="review-alert-text" role="status"></span>
+      <button type="button" class="quiet" id="open-review">Otwórz spis</button>
+    </div>
+    <section id="home">
+      <div class="home-heading">
+        <p class="context">Kolektor magazynowy</p>
+        <h1>Spisy cząstkowe</h1>
+      </div>
+      <div class="layout home-layout">
+        <form class="card start-card" id="start" hidden>
+          <div class="section-title"><span class="section-icon icon-new" aria-hidden="true">+</span><h2>Nowy spis</h2></div>
+          <label for="author">Imię i nazwisko</label>
+          <input id="author" name="author" autocomplete="name" required maxlength="120">
+          <label for="warehouse">Magazyn</label>
+          <select id="warehouse" name="warehouse" required><option value="">Wybierz magazyn</option></select>
+          <button type="button" class="quiet" id="retry-warehouses" hidden>Pobierz magazyny ponownie</button>
+          <label for="initial-location">Lokalizacja <small>(opcjonalnie)</small></label>
+          <input id="initial-location" name="location" maxlength="80" placeholder="Zeskanuj lub wpisz">
+          <button class="primary directional" type="submit" id="start-button">Rozpocznij spis <span aria-hidden="true">→</span></button>
+        </form>
+        <section class="card history-card" aria-labelledby="history-heading">
+          <div class="split">
+            <div class="section-title"><span class="section-icon icon-list" aria-hidden="true"></span><h2 id="history-heading">Twoje spisy</h2></div>
+            <button class="quiet" type="button" id="refresh-counts">Odśwież</button>
+          </div>
+          <div id="history" class="entries"></div>
+        </section>
+      </div>
+    </section>
+    <section id="count" hidden>
+      <div class="count-heading">
+        <button class="back" id="back" type="button"><span aria-hidden="true">←</span> Spisy cząstkowe</button>
+        <div class="count-heading-main">
+          <h1>Liczenie towaru</h1>
+          <span class="pill" id="count-status"></span>
+        </div>
+        <p class="count-meta"><strong id="count-warehouse"></strong><span id="count-author"></span></p>
+      </div>
+      <p class="notice review-alert" id="manager-note" role="status" hidden></p>
+      <p class="notice" id="closed-count" role="status" hidden>Ten spis należy do zakończonej inwentaryzacji.</p>
+      <div class="layout count-layout">
+        <section class="card" id="count-controls" aria-label="Liczenie">
+          <div class="location-line split">
+            <div class="section-title"><span class="section-icon icon-location" aria-hidden="true"></span><span class="location-copy">Lokalizacja <strong id="active-location"></strong></span></div>
+            <button type="button" class="quiet" id="change-location">+ Dodaj</button>
+          </div>
+          <div class="count-locations" id="count-locations" role="group" aria-label="Lokalizacje w tym spisie" hidden></div>
+          <div class="scan-panel">
+            <div class="mode-group" role="group" aria-label="Tryb skanowania">
+              <button type="button" class="mode" id="mode-auto" aria-pressed="true"><span class="mode-icon" aria-hidden="true">+1</span> Automatyczny</button>
+              <button type="button" class="mode" id="mode-manual" aria-pressed="false"><span class="mode-icon" aria-hidden="true">123</span> Ręczny</button>
+            </div>
+            <form id="scan-form">
+              <label for="scan-code">Kod kreskowy lub SKU</label>
+              <div class="field-action">
+                <span class="scan-field">
+                  <span class="barcode-icon" aria-hidden="true"></span>
+                  <input id="scan-code" autocomplete="off" spellcheck="false" required placeholder="Zeskanuj kod">
+                </span>
+                <button class="primary" type="submit" id="scan-button">Dodaj</button>
+              </div>
+            </form>
+          </div>
+        </section>
+        <section class="card positions-card" aria-labelledby="positions-heading">
+          <div class="split"><div class="section-title"><span class="section-icon icon-list" aria-hidden="true"></span><h2 id="positions-heading">Policzone pozycje</h2></div><span class="pill" id="position-count">0</span></div>
+          <div id="positions" class="entries"></div>
+          <div class="private-note" id="private-note" hidden>
+            <div class="split"><strong>Uwagi dla kierownika</strong><button type="button" id="edit-note" class="quiet">Dodaj uwagi</button></div>
+            <p id="private-note-text" hidden></p>
+          </div>
+        </section>
+        <div class="count-actions" id="count-actions">
+          <button class="primary directional submit-count" type="button" id="submit-count"><span id="submit-label">Wyślij do kierownika</span><span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="note-dialog">
+    <form method="dialog" id="note-form">
+      <h2>Uwagi dla kierownika</h2>
+      <label for="note-text">Treść uwag</label>
+      <textarea id="note-text" maxlength="2000" autofocus></textarea>
+      <div class="actions"><button type="button" class="quiet" id="note-cancel">Anuluj</button><button type="submit" class="primary">Zapisz uwagi</button></div>
+    </form>
+  </dialog>
+  <dialog id="quantity-dialog">
+    <form method="dialog" id="quantity-form">
+      <h2 id="quantity-product">Ilość</h2>
+      <label id="quantity-label" for="quantity">Łączna ilość w tej lokalizacji</label>
+      <input id="quantity" inputmode="decimal" autocomplete="off" required autofocus aria-describedby="quantity-error">
+      <p class="error" id="quantity-error" role="alert"></p>
+      <div class="actions"><button type="button" class="quiet" id="quantity-remove" hidden>Usuń wynik</button><button type="button" class="quiet" id="quantity-cancel">Anuluj</button><button type="submit" class="primary">Zapisz</button></div>
+    </form>
+  </dialog>
+  <dialog id="location-dialog">
+    <form method="dialog" id="location-form">
+      <h2>Dodaj lokalizację</h2>
+      <label for="location">Lokalizacja</label>
+      <input id="location" maxlength="80" placeholder="Zeskanuj lub wpisz" required autofocus>
+      <div class="actions"><button type="button" class="quiet" id="location-cancel">Anuluj</button><button type="submit" class="primary">Dodaj i przełącz</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

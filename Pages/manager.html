@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Panel kierownika | Upsert Inwentaryzacja</title>
+  <link rel="icon" href="/upsert-iw.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/manager.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/manager">
+        <img src="/upsert-iw.svg" width="48" height="48" alt="">
+        <span><strong>Upsert</strong><small>Inwentaryzacja</small></span>
+      </a>
+      <span class="demo" id="demo" hidden>Tryb demonstracyjny</span>
+      <span class="sync" data-level="ok"><i></i><span>Panel lokalny</span></span>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <p class="context">Panel kierownika</p>
+      <h1>Spisy do rozliczenia</h1>
+    </div>
+    <p class="notice" id="message" role="status" hidden></p>
+    <section class="card connection split" aria-labelledby="activity-heading">
+      <div><h2 id="activity-heading">Inwentaryzacja</h2><p id="activity-status" role="status">Sprawdzanie stanu…</p></div>
+      <button type="button" class="primary" id="activity-toggle" disabled>Rozpocznij inwentaryzację</button>
+    </section>
+    <details class="card connection" id="adapter-connection" hidden>
+      <summary>Połączenie z Upsert API</summary>
+      <p class="subdued" id="adapter-address"></p>
+      <form id="adapter-form">
+        <label for="adapter-key">Klucz Upsert API</label>
+        <input id="adapter-key" type="password" maxlength="1024" autocomplete="off" required>
+        <button class="primary" type="submit" id="adapter-connect">Sprawdź i połącz</button>
+      </form>
+    </details>
+    <div class="layout manager-layout">
+      <section class="card" aria-labelledby="queue-heading">
+        <div class="split"><h2 id="queue-heading">Spisy magazynowe</h2><button type="button" id="refresh" class="quiet">Odśwież</button></div>
+        <div id="queue" class="entries"></div>
+        <button class="primary full" type="button" id="export-batch" disabled>Wyślij zaznaczone</button>
+      </section>
+      <section class="card" aria-labelledby="detail-heading">
+        <h2 id="detail-heading">Szczegóły spisu</h2>
+        <p id="detail-empty" class="empty">Wybierz spis, aby porównać ilości i sprawdzić wynik.</p>
+        <div id="detail" hidden>
+          <div class="split"><h3 id="detail-author"></h3><span class="pill" id="detail-status"></span></div>
+          <p class="subdued" id="detail-meta"></p>
+          <p class="subdued" id="detail-locations" hidden></p>
+          <div class="notice" id="detail-note" hidden></div>
+          <div class="notice" id="detail-private-note" hidden><strong>Uwagi od magazyniera</strong><p id="detail-private-text"></p></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Towar</th><th>Policzono</th><th>Ewidencja</th><th>Różnica</th></tr></thead>
+              <tbody id="review-lines"></tbody>
+            </table>
+          </div>
+          <div class="actions" id="detail-actions">
+            <button type="button" class="quiet" id="delete-count">Usuń spis</button>
+            <button type="button" class="quiet" id="return">Zleć poprawę lub sprawdzenie</button>
+            <button type="button" class="primary" id="export-one">Zatwierdź i wyślij</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="delete-dialog">
+    <form method="dialog" id="delete-form">
+      <h2>Usuń spis</h2>
+      <p id="delete-summary"></p>
+      <p class="error" id="delete-error" role="alert" hidden></p>
+      <div class="actions"><button type="button" class="quiet" id="delete-cancel">Anuluj</button><button type="submit" class="primary" id="confirm-delete">Usuń z aplikacji</button></div>
+    </form>
+  </dialog>
+  <dialog id="return-dialog">
+    <form method="dialog" id="return-form">
+      <h2>Zleć poprawę lub sprawdzenie</h2>
+      <label for="review-kind">Rodzaj zlecenia</label>
+      <select id="review-kind"><option value="correction">Poprawa</option><option value="recheck">Ponowne sprawdzenie</option></select>
+      <label for="review-scope">Zakres</label>
+      <select id="review-scope"><option value="whole">Cały spis</option><option value="selected">Wybrane pozycje</option></select>
+      <fieldset id="review-targets" class="review-targets" hidden>
+        <legend>Pozycje i lokalizacje</legend>
+        <div id="review-target-list"></div>
+      </fieldset>
+      <label for="reason">Wiadomość dla magazyniera</label>
+      <textarea id="reason" maxlength="500" required></textarea>
+      <p class="error" id="return-error" role="alert" hidden></p>
+      <div class="actions"><button type="button" class="quiet" id="return-cancel">Anuluj</button><button type="submit" class="primary" id="request-review">Wyślij zlecenie</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
