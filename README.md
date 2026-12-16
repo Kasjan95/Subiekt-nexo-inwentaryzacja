@@ -83,6 +83,20 @@ dotnet run --project Upsert.Inwentaryzacja.csproj
 
 Aplikacja pobiera magazyny, katalog, szczegóły asortymentu oraz konfigurację dokumentów z Upsert API. Do zapisu zatwierdzonego spisu używa `POST /inventory-counts`. Upsert API instalujesz jako osobny produkt.
 
+### Zaufana sieć magazynowa i Zapora Windows
+
+Kolektory łączą się z aplikacją przez HTTP, domyślnie na porcie **TCP 5080**. Uruchamiaj widok kolektora w zaufanej sieci lokalnej z dostępem dla urządzeń magazynowych. HTTP nie szyfruje ruchu, a imię i nazwisko podaje sam magazynier. Oddzielny panel kierownika i jego API są dostępne na komputerze z aplikacją pod adresem `http://localhost:5081`.
+
+Aplikacja nasłuchuje na porcie kolektora. Dopuszczenie połączeń przychodzących zależy od konfiguracji zapory na komputerze. Jeśli reguły brakuje, administrator Windows może dodać ją w PowerShellu. Poniższe polecenie dotyczy profilu **Prywatnego** i urządzeń z lokalnej podsieci.
+
+```powershell
+New-NetFirewallRule -DisplayName 'Upsert Inwentaryzacja - kolektory' `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5080 `
+  -Profile Private -RemoteAddress LocalSubnet
+```
+
+Na kolektorze wpisz `http://ADRES-IP-KOMPUTERA:5080`. Jeśli zmienisz `Inventory__CollectorPort`, użyj tego samego portu w adresie i w regule. Port panelu kierownika `5081` służy wyłącznie do dostępu lokalnego.
+
 ## Jak przebiega inwentaryzacja
 
 1. **Rozpoczęcie.** Kierownik uruchamia inwentaryzację z panelu. Kolektory czekają na jej aktywację.
@@ -113,6 +127,17 @@ dotnet publish Upsert.Inwentaryzacja.csproj -c Release -r win-x64 --self-contain
 ```
 
 Uruchom `Upsert.Inwentaryzacja.exe` z katalogu publikacji. Kompilacja i publikacja wymagają dostępu do pakietów NuGet lub ich kopii w lokalnej pamięci pakietów.
+
+## Testy integracyjne
+
+Do uruchomienia testów potrzebujesz .NET SDK 10 i Node.js 22 lub nowszego. Z katalogu repozytorium wykonaj polecenia
+
+```powershell
+dotnet build -c Release
+node --test tests/inventory.test.mjs
+```
+
+Testy uruchamiają skompilowaną aplikację, tymczasową bazę SQLite i symulowany Upsert API na lokalnych portach. Obejmują rozpoczęcie i zakończenie inwentaryzacji, jednokrotny zapis ponowionego skanu, dostęp do spisu z przypisanej sesji urządzenia, korektę pozycji w konkretnej lokalizacji, ponowienie wysyłki i pominięcie uwag wewnętrznych przy zapisie IS.
 
 ## Licencja
 
