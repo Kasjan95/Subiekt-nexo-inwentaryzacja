@@ -24,10 +24,12 @@ export async function startFixture() {
   const tempRoot = resolve(tmpdir());
   const dataPath = await mkdtemp(join(tempRoot, "upsert-iw-tests-"));
   const exports = [];
+  // Stan symulowanego Upsert API, który testy mogą zmieniać.
+  const erp = { products: [...products], stock: 4, detailsDelay: 0, failDetails: false, requests: [] };
   let child;
   let childClosed;
   const adapter = createServer((request, response) => {
-    serveAdapter(request, response, exports).catch(error => {
+    serveAdapter(request, response, exports, erp).catch(error => {
       response.destroy(error);
     });
   });
@@ -75,7 +77,20 @@ export async function startFixture() {
       try {
         await collector("/activity");
         await manager("/activity");
-        return { collector, manager, exports, close };
+        const snapshotReady = async () => {
+          const limit = Date.now() + 10000;
+          while (Date.now() < limit) {
+            const snapshot = await manager("/snapshot");
+            if (!snapshot.running) return snapshot;
+            await delay(20);
+          }
+          assert.fail("Pobieranie produktów nie zakończyło się na czas.");
+        };
+        const startInventory = async () => {
+          await manager("/activity/start", { data: {}, expected: 202 });
+          return snapshotReady();
+        };
+        return { collector, manager, exports, erp, snapshotReady, startInventory, close };
       } catch {
         await delay(80);
       }
@@ -116,17 +131,23 @@ function client(port, group) {
   };
 }
 
-async function serveAdapter(request, response, exports) {
+async function serveAdapter(request, response, exports, erp) {
   if (request.headers["x-api-key"] !== adapterKey)
     return reply(response, 401, {});
   const url = new URL(request.url, "http://localhost");
+  erp.requests.push(url.pathname);
   switch (url.pathname) {
     case "/Warehouses": return reply(response, 200, [warehouse]);
-    case "/Products":
-      return reply(response, 200, url.searchParams.get("page") === "1" ? products : []);
+    case "/Products": {
+      const size = Number(url.searchParams.get("pageSize"));
+      const start = (Number(url.searchParams.get("page")) - 1) * size;
+      return reply(response, 200, erp.products.slice(start, start + size));
+    }
     case "/Products/details":
+      if (erp.detailsDelay) await delay(erp.detailsDelay);
+      if (erp.failDetails) return reply(response, 503, { detail: "Symulowana przerwa w komunikacji." });
       return reply(response, 200, {
-        stocks: [{ warehouseSymbol: warehouse.symbol, availableStock: 4, reservedStock: 1 }],
+        stocks: [{ warehouseSymbol: warehouse.symbol, availableStock: erp.stock, reservedStock: 1 }],
         stockUnit: "szt."
       });
     case "/inventory-counts": {

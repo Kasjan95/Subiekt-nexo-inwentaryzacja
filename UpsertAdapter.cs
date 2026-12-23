@@ -37,14 +37,16 @@ internal sealed class UpsertAdapter(HttpClient http, InventoryOptions options)
         return warehouses;
     }
 
-    public async Task<Snapshot> ReadSnapshot(int warehouseId, CancellationToken ct)
+    /// <summary>Pobiera katalog i stany raz, a wynik dzieli na magazyny.</summary>
+    public async Task<Snapshot[]> ReadSnapshots(Action<int, int> progress, CancellationToken ct)
     {
-        var warehouse = (await Warehouses(ct)).SingleOrDefault(w => w.Id == warehouseId)
-            ?? throw new WorkflowException("Nie znaleziono wybranego magazynu.", 404);
+        var warehouses = await Warehouses(ct);
+        if (warehouses.Length == 0)
+            throw new WorkflowException("Upsert API nie zwróciło żadnych magazynów.", 502);
         var takenAt = DateTimeOffset.UtcNow;
         if (options.Demo)
-            return new(warehouse, takenAt, DemoProducts.Select(p => warehouseId == 1
-                ? p : p with { Expected = p.Expected * 2 }).ToArray());
+            return warehouses.Select(warehouse => new Snapshot(warehouse, takenAt, DemoProducts.Select(p => warehouse.Id == 1
+                ? p : p with { Expected = p.Expected * 2 }).ToArray())).ToArray();
 
         var catalog = new Dictionary<int, CatalogProduct>();
         for (var page = 1; ; page++)
@@ -53,25 +55,29 @@ internal sealed class UpsertAdapter(HttpClient http, InventoryOptions options)
             foreach (var product in products)
             {
                 if (!catalog.TryAdd(product.Id, product))
-                    throw new WorkflowException("Katalog zmienił się podczas odczytu. Otwórz spis ponownie.", 502);
+                    throw new WorkflowException("Katalog zmienił się podczas odczytu. Spróbuj ponownie.", 502);
             }
             if (products.Length < options.ProductPageSize)
                 break;
         }
 
         var ordered = catalog.Values.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        var snapshot = new Product[ordered.Length];
+        var details = new ProductDetails[ordered.Length];
+        var loaded = 0;
+        progress(0, ordered.Length);
         await Parallel.ForEachAsync(Enumerable.Range(0, ordered.Length),
             new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = 6 },
             async (index, token) =>
             {
-                var product = ordered[index];
-                var detail = await Get<ProductDetails>($"Products/details?id={product.Id}", token);
-                var expected = detail.Stocks.Where(s => s.WarehouseSymbol == warehouse.Symbol)
-                    .Sum(s => s.AvailableStock + s.ReservedStock);
-                snapshot[index] = new(product.Id, product.Sku, product.Name, product.Ean, detail.StockUnit, expected);
+                details[index] = await Get<ProductDetails>($"Products/details?id={ordered[index].Id}", token);
+                progress(Interlocked.Increment(ref loaded), ordered.Length);
             });
-        return new(warehouse, takenAt, snapshot);
+        return warehouses.Select(warehouse => new Snapshot(warehouse, takenAt, ordered.Select((product, index) =>
+        {
+            var expected = details[index].Stocks.Where(s => s.WarehouseSymbol == warehouse.Symbol)
+                .Sum(s => s.AvailableStock + s.ReservedStock);
+            return new Product(product.Id, product.Sku, product.Name, product.Ean, details[index].StockUnit, expected);
+        }).ToArray())).ToArray();
     }
 
     public async Task<Guid> ConfigurationId(CancellationToken ct)

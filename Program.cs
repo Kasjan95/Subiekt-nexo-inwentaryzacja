@@ -34,6 +34,7 @@ builder.Services.AddHttpClient("upsert", client =>
 builder.Services.AddSingleton(sp => new UpsertAdapter(sp.GetRequiredService<IHttpClientFactory>()
     .CreateClient("upsert"), options));
 builder.Services.AddSingleton<CountWorkflow>();
+builder.Services.AddSingleton<SnapshotLoader>();
 
 var app = builder.Build();
 _ = app.Services.GetRequiredService<CountStore>();
@@ -87,7 +88,11 @@ app.Use(async (context, next) =>
     }
 });
 
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    // Przeglądarka ma sprawdzać wersję plików, żeby po aktualizacji aplikacji nie używać starego panelu.
+    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache"
+});
 app.MapGet("/", (HttpContext http) => http.Connection.LocalPort == options.ManagerPort
     ? Results.Redirect("/manager") : Page("collector.html"));
 app.MapGet("/manager", () => Page("manager.html"));
@@ -95,18 +100,11 @@ app.MapGet("/api/info", () => new { options.Demo });
 
 var collector = app.MapGroup("/api/collector");
 collector.MapGet("/activity", (CountStore store) => store.Activity());
-collector.MapGet("/warehouses", (UpsertAdapter adapter, CancellationToken ct) => adapter.Warehouses(ct));
+collector.MapGet("/warehouses", (CountStore store) => store.Warehouses());
 collector.MapGet("/counts", (HttpContext http, CountStore store, string? author) =>
     store.List(Device(http), Checks.Author(author)));
-collector.MapPost("/counts", async (StartCount request, HttpContext http, CountStore store,
-    UpsertAdapter adapter, CountWorkflow workflow, CancellationToken ct) =>
-{
-    var device = Device(http);
-    var author = Checks.Author(request.Author);
-    var activityId = CountStore.RequireActivity(store.Activity());
-    var snapshot = await adapter.ReadSnapshot(request.WarehouseId, ct);
-    return workflow.CollectorView(store.Create(device, author, snapshot, activityId));
-});
+collector.MapPost("/counts", (StartCount request, HttpContext http, CountStore store, CountWorkflow workflow) =>
+    workflow.CollectorView(store.Create(Device(http), Checks.Author(request.Author), request.WarehouseId)));
 collector.MapGet("/counts/{id:guid}", (Guid id, HttpContext http, CountStore store, CountWorkflow workflow) =>
     workflow.CollectorView(store.Get(id, Device(http))));
 collector.MapGet("/counts/{id:guid}/catalog", (Guid id, HttpContext http, CountStore store) =>
@@ -136,8 +134,24 @@ collector.MapPost("/counts/{id:guid}/submit", (Guid id, SubmitCount? request, Ht
 
 var manager = app.MapGroup("/api/manager");
 manager.MapGet("/activity", (CountStore store) => store.Activity());
-manager.MapPost("/activity/start", (CountStore store) => store.SetActivity(true));
-manager.MapPost("/activity/end", (CountStore store) => store.SetActivity(false));
+manager.MapPost("/activity/start", (SnapshotLoader loader) =>
+{
+    loader.Start();
+    return Results.Accepted();
+});
+manager.MapPost("/activity/end", (SnapshotLoader loader) => loader.EndActivity());
+manager.MapGet("/snapshot", (SnapshotLoader loader, CountStore store) =>
+{
+    var progress = loader.Progress;
+    var info = store.SnapshotInfo();
+    return new { progress.Running, progress.Starting, progress.Loaded, progress.Total, progress.Error,
+        info.TakenAt, info.Products };
+});
+manager.MapPost("/snapshot/refresh", (SnapshotLoader loader) =>
+{
+    loader.Refresh();
+    return Results.Accepted();
+});
 manager.MapGet("/connection", (UpsertAdapter adapter) => new
 {
     options.Demo,

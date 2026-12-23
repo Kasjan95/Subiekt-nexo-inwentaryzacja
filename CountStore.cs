@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Caching.Memory;
@@ -31,6 +32,10 @@ internal sealed class CountStore
                 count_id TEXT NOT NULL, change_id TEXT NOT NULL, PRIMARY KEY (count_id, change_id)
             );
             CREATE TABLE IF NOT EXISTS inventory_activity (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS activity_snapshots (
+                warehouse_id INTEGER PRIMARY KEY, activity_id TEXT NOT NULL, warehouse TEXT NOT NULL,
+                snapshot TEXT NOT NULL, taken TEXT NOT NULL, products INTEGER NOT NULL
+            );
             """);
         command.ExecuteNonQuery();
     }
@@ -41,35 +46,84 @@ internal sealed class CountStore
         return ReadActivity(db, null);
     }
 
-    public InventoryActivity SetActivity(bool start)
+    public InventoryActivity StartActivity(IReadOnlyList<Snapshot> snapshots)
     {
+        var rows = SnapshotRows(snapshots);
         using var db = Open();
         using var transaction = db.BeginTransaction();
         var state = ReadActivity(db, transaction);
-        if (state.Active == start)
+        if (state.Active)
             return state;
-        state = start ? new InventoryActivity(Guid.NewGuid(), DateTimeOffset.UtcNow)
-            : state with { EndedAt = DateTimeOffset.UtcNow };
-        using var command = Command(db, transaction, """
-            INSERT INTO inventory_activity (id, state) VALUES (1, $state)
-            ON CONFLICT(id) DO UPDATE SET state = excluded.state
-            """, ("$state", Serialize(state)));
-        command.ExecuteNonQuery();
+        state = new InventoryActivity(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        SaveActivity(db, transaction, state);
+        SaveSnapshots(db, transaction, state.Id!.Value, rows);
         transaction.Commit();
         return state;
     }
 
-    public CountState Create(string device, string author, Snapshot snapshot, Guid activityId)
+    public InventoryActivity EndActivity()
     {
-        var state = new CountState(Guid.NewGuid(), author, "draft", "", [], DateTimeOffset.UtcNow, ActivityId: activityId);
+        using var db = Open();
+        using var transaction = db.BeginTransaction();
+        var state = ReadActivity(db, transaction);
+        if (!state.Active)
+            return state;
+        state = state with { EndedAt = DateTimeOffset.UtcNow };
+        SaveActivity(db, transaction, state);
+        transaction.Commit();
+        return state;
+    }
+
+    public void ReplaceSnapshots(Guid activityId, IReadOnlyList<Snapshot> snapshots)
+    {
+        var rows = SnapshotRows(snapshots);
         using var db = Open();
         using var transaction = db.BeginTransaction();
         RequireActivity(ReadActivity(db, transaction), activityId);
+        SaveSnapshots(db, transaction, activityId, rows);
+        transaction.Commit();
+    }
+
+    public SnapshotInfo SnapshotInfo()
+    {
+        using var db = Open();
+        if (ReadActivity(db, null) is not { Active: true, Id: { } activityId })
+            return new(null, 0);
+        using var command = Command(db, null,
+            "SELECT taken, products FROM activity_snapshots WHERE activity_id = $activity LIMIT 1",
+            ("$activity", Key(activityId)));
+        using var reader = command.ExecuteReader();
+        return reader.Read()
+            ? new(DateTimeOffset.Parse(reader.GetString(0), CultureInfo.InvariantCulture), reader.GetInt32(1))
+            : new(null, 0);
+    }
+
+    public Warehouse[] Warehouses()
+    {
+        using var db = Open();
+        var activityId = RequireActivity(ReadActivity(db, null));
+        using var command = Command(db, null,
+            "SELECT warehouse FROM activity_snapshots WHERE activity_id = $activity ORDER BY rowid",
+            ("$activity", Key(activityId)));
+        using var reader = command.ExecuteReader();
+        var warehouses = new List<Warehouse>();
+        while (reader.Read())
+            warehouses.Add(Parse<Warehouse>(reader.GetString(0)));
+        return warehouses.Count > 0 ? warehouses.ToArray() : throw MissingSnapshot();
+    }
+
+    public CountState Create(string device, string author, int warehouseId)
+    {
+        using var db = Open();
+        using var transaction = db.BeginTransaction();
+        var activityId = RequireActivity(ReadActivity(db, transaction));
+        var (snapshot, content) = ReadActivitySnapshot(db, transaction, activityId, warehouseId);
+        var state = new CountState(Guid.NewGuid(), author, "draft", "", [], DateTimeOffset.UtcNow, ActivityId: activityId);
         using var command = Command(db, transaction, """
             INSERT INTO counts (id, device, state, snapshot, status, created, warehouse)
             VALUES ($id, $device, $state, $snapshot, $status, $created, $warehouse)
             """, ("$id", Key(state.Id)), ("$device", device), ("$state", Serialize(state)),
-            ("$snapshot", Serialize(snapshot)), ("$status", state.Status),
+            ("$snapshot", content), ("$status", state.Status),
             ("$created", state.CreatedAt.ToString("O")), ("$warehouse", snapshot.Warehouse.Symbol));
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -246,6 +300,51 @@ internal sealed class CountStore
         return command.ExecuteScalar() is string content ? Parse<InventoryActivity>(content) : new();
     }
 
+    private static void SaveActivity(SqliteConnection db, SqliteTransaction transaction, InventoryActivity state)
+    {
+        using var command = Command(db, transaction, """
+            INSERT INTO inventory_activity (id, state) VALUES (1, $state)
+            ON CONFLICT(id) DO UPDATE SET state = excluded.state
+            """, ("$state", Serialize(state)));
+        command.ExecuteNonQuery();
+    }
+
+    private static (Snapshot Snapshot, string Content)[] SnapshotRows(IReadOnlyList<Snapshot> snapshots) =>
+        snapshots.Select(snapshot => (snapshot, Serialize(snapshot))).ToArray();
+
+    private static void SaveSnapshots(SqliteConnection db, SqliteTransaction transaction, Guid activityId,
+        (Snapshot Snapshot, string Content)[] rows)
+    {
+        using var clear = Command(db, transaction, "DELETE FROM activity_snapshots");
+        clear.ExecuteNonQuery();
+        foreach (var (snapshot, content) in rows)
+        {
+            using var command = Command(db, transaction, """
+                INSERT INTO activity_snapshots (warehouse_id, activity_id, warehouse, snapshot, taken, products)
+                VALUES ($id, $activity, $warehouse, $snapshot, $taken, $products)
+                """, ("$id", snapshot.Warehouse.Id), ("$activity", Key(activityId)),
+                ("$warehouse", Serialize(snapshot.Warehouse)), ("$snapshot", content),
+                ("$taken", snapshot.TakenAt.ToString("O")), ("$products", snapshot.Products.Length));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static (Snapshot Snapshot, string Content) ReadActivitySnapshot(SqliteConnection db,
+        SqliteTransaction transaction, Guid activityId, int warehouseId)
+    {
+        using var command = Command(db, transaction, """
+            SELECT warehouse_id, snapshot FROM activity_snapshots WHERE activity_id = $activity
+            ORDER BY warehouse_id = $warehouse DESC LIMIT 1
+            """, ("$activity", Key(activityId)), ("$warehouse", warehouseId));
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+            throw MissingSnapshot();
+        if (reader.GetInt32(0) != warehouseId)
+            throw new WorkflowException("Nie znaleziono wybranego magazynu.", 404);
+        var content = reader.GetString(1);
+        return (Parse<Snapshot>(content), content);
+    }
+
     private static void Save(SqliteConnection db, SqliteTransaction transaction, CountState state)
     {
         using var command = Command(db, transaction, """
@@ -265,6 +364,8 @@ internal sealed class CountStore
         return command;
     }
 
+    private static WorkflowException MissingSnapshot() =>
+        new("Brak pobranych produktów. Kierownik musi wybrać w panelu Aktualizuj stany.", 409);
     private static WorkflowException NotFound() => new("Nie znaleziono spisu.", 404);
     private static string Key(Guid id) => id.ToString("N");
     private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Json);

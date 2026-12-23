@@ -101,7 +101,7 @@ Na kolektorze wpisz `http://ADRES-IP-KOMPUTERA:5080`. Jeśli zmienisz `Inventory
 
 ## Jak przebiega inwentaryzacja
 
-1. **Rozpoczęcie.** Kierownik uruchamia inwentaryzację z panelu. Kolektory czekają na jej aktywację.
+1. **Rozpoczęcie.** Kierownik uruchamia inwentaryzację z panelu. Aplikacja pobiera wtedy produkty i stany wszystkich magazynów, a panel pokazuje postęp. Kolektory czekają na zakończenie pobierania.
 2. **Liczenie.** Magazynier podaje imię i nazwisko, wybiera magazyn i zaczyna spis. Może dodać kilka lokalizacji i przełączać się między nimi. Towar jest liczony osobno dla każdej lokalizacji. Przy zapisie IS aplikacja sumuje ilości tego samego produktu.
 3. **Przekazanie.** Magazynier może dopisać **Uwagi dla kierownika**. Ich treść pozostaje w aplikacji. Przekazanie spisu wymaga połączenia i zsynchronizowania zmian. Spis można wznowić w tej samej przeglądarce.
 4. **Sprawdzenie.** Kierownik widzi ilości ewidencyjne i policzone, różnice oraz lokalizacje. Może zlecić poprawę lub ponowne sprawdzenie całego spisu albo wybranych pozycji. Autor dostaje powiadomienie w aplikacji i ponownie przesyła spis po sprawdzeniu.
@@ -110,9 +110,13 @@ Na kolektorze wpisz `http://ADRES-IP-KOMPUTERA:5080`. Jeśli zmienisz `Inventory
 
 ### Moment pobrania stanu i praca bez sieci
 
-Utworzenie spisu wymaga połączenia z aplikacją i adapterem. Przy otwieraniu aplikacja pobiera katalog i szczegóły produktów, więc czas odczytu zależy od wielkości katalogu oraz odpowiedzi adaptera. Porównanie korzysta z migawki stanu magazynu zapisanej podczas otwierania spisu. Stan ewidencyjny to suma pól `availableStock` i `reservedStock` zwracanych przez adapter.
+Produkty i stany są pobierane z Upsert API raz, przy rozpoczęciu inwentaryzacji, i zapisywane w bazie aplikacji jako wspólna migawka. Czas pobierania zależy od wielkości katalogu oraz odpowiedzi adaptera. Kolektory pobierają listę magazynów i otwierają spisy z tej migawki, więc liczba magazynierów nie zwiększa obciążenia Upsert API. Utworzenie spisu wymaga połączenia z aplikacją.
 
-Po otwarciu spisu można kontynuować liczenie w tej samej karcie po utracie Wi‑Fi. Zmiany oczekują w pamięci urządzenia i są wysyłane, gdy połączenie wróci. Bieżące stany w nexo mogą zmienić się po pobraniu migawki. Aplikacja przygotowuje spisy cząstkowe IS. Zbiorczą inwentaryzację IW rozlicza się w Subiekcie.
+Kierownik może wybrać **Aktualizuj stany** w trakcie inwentaryzacji, na przykład po dodaniu towaru w Subiekcie. Magazynierzy mogą w tym czasie liczyć dalej. Nowe spisy korzystają z nowych danych, a spisy otwarte wcześniej zachowują katalog i stany z chwili otwarcia. Jeśli pobieranie się nie powiedzie, aplikacja zachowuje poprzednią migawkę.
+
+Porównanie korzysta z migawki przypisanej do spisu przy jego otwieraniu. Stan ewidencyjny to suma pól `availableStock` i `reservedStock` zwracanych przez adapter.
+
+Po otwarciu spisu można kontynuować liczenie w tej samej karcie po utracie Wi‑Fi. Zmiany oczekują w pamięci urządzenia i są wysyłane, gdy połączenie wróci. Bieżące stany w nexo mogą zmienić się po pobraniu migawki. Datę ostatniego pobrania pokazuje panel kierownika. Aplikacja przygotowuje spisy cząstkowe IS. Zbiorczą inwentaryzację IW rozlicza się w Subiekcie.
 
 ## Zbudowanie wydania Windows
 
@@ -139,7 +143,7 @@ dotnet build -c Release
 node --test tests/inventory.test.mjs
 ```
 
-Testy uruchamiają skompilowaną aplikację, tymczasową bazę SQLite i symulowany Upsert API na lokalnych portach. Obejmują rozpoczęcie i zakończenie inwentaryzacji, jednokrotny zapis ponowionego skanu, dostęp do spisu z przypisanej sesji urządzenia, korektę pozycji w konkretnej lokalizacji, ponowienie wysyłki i pominięcie uwag wewnętrznych przy zapisie IS.
+Testy uruchamiają skompilowaną aplikację, tymczasową bazę SQLite i symulowany Upsert API na lokalnych portach. Obejmują rozpoczęcie i zakończenie inwentaryzacji, jednokrotny zapis ponowionego skanu, dostęp do spisu z przypisanej sesji urządzenia, korektę pozycji w konkretnej lokalizacji, ponowienie wysyłki, pominięcie uwag wewnętrznych przy zapisie IS oraz wspólną migawkę produktów i jej aktualizację.
 
 ## Licencja
 

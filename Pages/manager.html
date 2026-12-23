@@ -26,8 +26,12 @@
     </div>
     <p class="notice" id="message" role="status" hidden></p>
     <section class="card connection split" aria-labelledby="activity-heading">
-      <div><h2 id="activity-heading">Inwentaryzacja</h2><p id="activity-status" role="status">Sprawdzanie stanu…</p></div>
-      <button type="button" class="primary" id="activity-toggle" disabled>Rozpocznij inwentaryzację</button>
+      <div><h2 id="activity-heading">Inwentaryzacja</h2><p id="activity-status" role="status">Sprawdzanie stanu…</p>
+        <p class="subdued" id="snapshot-status" role="status" hidden></p></div>
+      <div class="actions">
+        <button type="button" class="quiet" id="snapshot-refresh" hidden>Aktualizuj stany</button>
+        <button type="button" class="primary" id="activity-toggle" disabled>Rozpocznij inwentaryzację</button>
+      </div>
     </section>
     <details class="card connection" id="adapter-connection" hidden>
       <summary>Połączenie z Upsert API</summary>

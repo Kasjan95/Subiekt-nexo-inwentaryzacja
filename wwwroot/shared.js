@@ -20,7 +20,7 @@ export async function api(path, { method = "GET", data, device } = {}) {
     error.status = response.status;
     throw error;
   }
-  return response.status === 204 ? null : response.json();
+  return [202, 204].includes(response.status) ? null : response.json();
 }
 
 export function setMessage(text = "", error = false) {

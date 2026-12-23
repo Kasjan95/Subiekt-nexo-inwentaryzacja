@@ -17,10 +17,10 @@ function change(count, data, expected = 200) {
 }
 
 test("kolektor czeka na rozpoczęcie, a ponowiony skan liczy się raz", async () => {
-  const { collector, manager } = fixture;
+  const { collector, manager, startInventory } = fixture;
   assert.equal((await collector("/activity")).active, false);
   await collector("/counts", { data: { author: "Anna Testowa", warehouseId: 7 }, expected: 409 });
-  await manager("/activity/start", { data: {} });
+  await startInventory();
   const count = await createCount();
 
   const scan = { id: randomUUID(), productId: 10, location: "A-01", increment: true };
@@ -38,8 +38,8 @@ test("kolektor czeka na rozpoczęcie, a ponowiony skan liczy się raz", async ()
 });
 
 test("ponowne sprawdzenie otwiera do edycji wskazaną pozycję w konkretnej lokalizacji", async () => {
-  const { collector, manager } = fixture;
-  await manager("/activity/start", { data: {} });
+  const { collector, manager, startInventory } = fixture;
+  await startInventory();
   const count = await createCount();
   await change(count, { productId: 10, location: "A-01", quantity: 2 });
   await change(count, { productId: 10, location: "B-02", quantity: 2 });
@@ -65,8 +65,8 @@ test("ponowne sprawdzenie otwiera do edycji wskazaną pozycję w konkretnej loka
 });
 
 test("ponowienie wysyłki zachowuje klucz i treść, a prywatne uwagi nie trafiają do IS", async () => {
-  const { collector, manager, exports } = fixture;
-  await manager("/activity/start", { data: {} });
+  const { collector, manager, exports, startInventory } = fixture;
+  await startInventory();
   const count = await createCount();
   const id = count.split("/").at(-1);
   await change(count, { productId: 10, location: "A-01", quantity: 3 });
@@ -86,4 +86,76 @@ test("ponowienie wysyłki zachowuje klucz i treść, a prywatne uwagi nie trafia
   assert.deepEqual(payload.positions, [{ itemId: 10, quantity: 5 }]);
   assert.match(payload.notes, /A-01, B-02/);
   assert(!JSON.stringify(payload).includes("Wiadomość tylko dla kierownika."));
+});
+
+test("magazynierzy otwierają spisy ze wspólnego snapshotu, bez odpytywania Upsert API", async () => {
+  const { collector, manager, erp, startInventory } = fixture;
+  await manager("/activity/end", { data: {} });
+  erp.requests.length = 0;
+  const snapshot = await startInventory();
+  assert.equal(snapshot.error, null);
+  assert.equal(snapshot.products, 2);
+  assert.equal(erp.requests.filter(path => path === "/Products/details").length, 2);
+
+  erp.requests.length = 0;
+  assert.deepEqual((await collector("/warehouses")).map(item => item.symbol), ["MAG"]);
+  const counts = await Promise.all(Array.from({ length: 10 }, createCount));
+  for (const count of counts) assert.equal((await collector(count + "/catalog")).length, 2);
+  assert.deepEqual(erp.requests, []);
+  await collector("/counts", { data: { author: "Anna Testowa", warehouseId: 99 }, expected: 404 });
+});
+
+test("kierownik aktualizuje stany bez zamykania inwentaryzacji", async () => {
+  const { collector, manager, erp, snapshotReady, startInventory } = fixture;
+  await startInventory();
+  const activity = await manager("/activity");
+  const before = await createCount();
+  await change(before, { productId: 10, quantity: 5 });
+
+  erp.stock = 9;
+  erp.products.push({ id: 12, sku: "FOLIA", name: "Folia", ean: "5900000000003" });
+  erp.detailsDelay = 150;
+  await manager("/snapshot/refresh", { data: {}, expected: 202 });
+  await manager("/snapshot/refresh", { data: {}, expected: 409 });
+  const during = await createCount();
+  assert.equal((await collector(during + "/catalog")).length, 2);
+  assert.equal((await snapshotReady()).error, null);
+  erp.detailsDelay = 0;
+
+  assert.deepEqual(await manager("/activity"), activity);
+  const after = await createCount();
+  assert.equal((await collector(after + "/catalog")).length, 3);
+  await change(after, { productId: 10, quantity: 5 });
+  assert.equal((await manager(after)).lines[0].expected, 10);
+  assert.equal((await manager(before)).lines[0].expected, 5);
+});
+
+test("nieudane pobranie zostawia poprzednie stany i nie rozpoczyna nowej inwentaryzacji", async () => {
+  const { collector, manager, erp, snapshotReady, startInventory } = fixture;
+  await startInventory();
+  const { takenAt } = await manager("/snapshot");
+  erp.failDetails = true;
+  await manager("/snapshot/refresh", { data: {}, expected: 202 });
+  const failed = await snapshotReady();
+  assert(failed.error);
+  assert.equal(failed.takenAt, takenAt);
+  await createCount();
+
+  await manager("/activity/end", { data: {} });
+  assert((await startInventory()).error);
+  assert.equal((await collector("/activity")).active, false);
+  erp.failDetails = false;
+  assert.equal((await startInventory()).error, null);
+  assert.equal((await collector("/activity")).active, true);
+});
+
+test("zakończenie inwentaryzacji przerywa trwającą aktualizację", async () => {
+  const { manager, erp, snapshotReady, startInventory } = fixture;
+  await startInventory();
+  erp.detailsDelay = 500;
+  await manager("/snapshot/refresh", { data: {}, expected: 202 });
+  await manager("/activity/end", { data: {} });
+  assert((await snapshotReady()).error);
+  erp.detailsDelay = 0;
+  assert.equal((await manager("/activity")).active, false);
 });

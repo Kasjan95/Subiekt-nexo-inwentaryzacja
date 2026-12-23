@@ -10,6 +10,8 @@ let loading = 0;
 let returnReview;
 let activity;
 let activityBusy = false;
+let snapshot;
+let watching = false;
 let deleteReview;
 const exportable = status => ["submitted", "failed", "sending"].includes(status);
 
@@ -112,13 +114,48 @@ function actionButtons() {
 }
 
 async function loadActivity() {
+  snapshot = await api(path + "/snapshot");
   activity = await api(path + "/activity");
   $("activity-status").textContent = activity.active
     ? "Trwa od " + time.format(new Date(activity.startedAt))
     : activity.endedAt ? "Zakończona " + time.format(new Date(activity.endedAt)) : "Oczekuje na rozpoczęcie";
   $("activity-toggle").textContent = activity.active ? "Zakończ inwentaryzację" : "Rozpocznij inwentaryzację";
-  $("activity-toggle").disabled = activityBusy;
+  $("activity-toggle").disabled = activityBusy || snapshot.running && snapshot.starting;
+  $("snapshot-refresh").hidden = !activity.active;
+  $("snapshot-refresh").disabled = snapshot.running;
+  $("snapshot-status").textContent = snapshotText();
+  $("snapshot-status").hidden = !$("snapshot-status").textContent;
   if (viewing) actionButtons();
+  if (snapshot.running) void watchSnapshot();
+}
+
+function snapshotText() {
+  if (snapshot.running) {
+    return "Pobieranie produktów i stanów z Subiekta…" +
+      (snapshot.total ? ` ${number.format(snapshot.loaded)} z ${number.format(snapshot.total)}` : "");
+  }
+  if (!activity.active) return "";
+  return snapshot.takenAt
+    ? `Stany z ${time.format(new Date(snapshot.takenAt))} · ${number.format(snapshot.products)} towarów`
+    : "Brak pobranych produktów. Wybierz Aktualizuj stany.";
+}
+
+async function watchSnapshot() {
+  if (watching) return;
+  watching = true;
+  try {
+    while (snapshot.running) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      await loadActivity().catch(() => {});
+    }
+  } finally { watching = false; }
+  reportSnapshot();
+}
+
+function reportSnapshot() {
+  if (snapshot.error) setMessage(snapshot.error, true);
+  else setMessage(snapshot.starting ? "Inwentaryzacja rozpoczęta. Kolektory mogą liczyć."
+    : "Zaktualizowano stany. Nowe spisy skorzystają z nowych danych.");
 }
 
 async function exportCounts(ids) {
@@ -155,12 +192,22 @@ $("activity-toggle").addEventListener("click", () => run(async () => {
   activityBusy = true;
   $("activity-toggle").disabled = true;
   try {
-    await api(path + (activity.active ? "/activity/end" : "/activity/start"), { method: "POST" });
+    const starting = !activity.active;
+    setMessage();
+    await api(path + (starting ? "/activity/start" : "/activity/end"), { method: "POST" });
     await loadActivity();
+    if (starting && !snapshot.running) reportSnapshot();
   } finally {
     activityBusy = false;
-    $("activity-toggle").disabled = false;
+    $("activity-toggle").disabled = Boolean(snapshot?.running && snapshot.starting);
   }
+}));
+$("snapshot-refresh").addEventListener("click", () => run(async () => {
+  $("snapshot-refresh").disabled = true;
+  setMessage();
+  try { await api(path + "/snapshot/refresh", { method: "POST" }); }
+  finally { await loadActivity(); }
+  if (!snapshot.running) reportSnapshot();
 }));
 
 $("delete-count").addEventListener("click", () => {

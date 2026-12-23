@@ -16,6 +16,9 @@ internal sealed record Warehouse(int Id, string Symbol, string Name);
 internal sealed record AdapterConnection(string? ApiKey);
 internal sealed record Product(int Id, string Sku, string Name, string? Ean, string? Unit, decimal Expected);
 internal sealed record Snapshot(Warehouse Warehouse, DateTimeOffset TakenAt, Product[] Products);
+internal sealed record SnapshotProgress(bool Running = false, bool Starting = false, int Loaded = 0, int Total = 0,
+    string? Error = null);
+internal sealed record SnapshotInfo(DateTimeOffset? TakenAt, int Products);
 internal sealed record StartCount(string? Author, int WarehouseId);
 internal sealed record InventoryActivity(Guid? Id = null, DateTimeOffset? StartedAt = null, DateTimeOffset? EndedAt = null)
 {
